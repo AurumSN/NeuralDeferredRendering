@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 
 import httpx
 from fastapi import HTTPException
@@ -42,14 +43,22 @@ def detail(response):
 
 
 def request(service, method, path, **kwargs):
-    try:
-        r = _client(service).request(method, path, **kwargs)
-    except httpx.TimeoutException:
-        log.warning("%s %s %s: timeout", service, method, path)
-        raise HTTPException(504, f"{service}: timeout")
-    except httpx.HTTPError as e:
-        log.warning("%s %s %s: %s", service, method, path, type(e).__name__)
-        raise HTTPException(502, f"{service}: unreachable ({type(e).__name__})")
+    attempts = 3 if method == "GET" else 1
+
+    for attempt in range(1, attempts + 1):
+        try:
+            r = _client(service).request(method, path, **kwargs)
+            break
+        except httpx.TimeoutException:
+            log.warning("%s %s %s: timeout", service, method, path)
+            raise HTTPException(504, f"{service}: timeout")
+        except httpx.HTTPError as e:
+            log.warning("%s %s %s: %s (attempt %d/%d)", service, method, path, type(e).__name__, attempt, attempts)
+
+            if attempt == attempts:
+                raise HTTPException(502, f"{service}: unreachable ({type(e).__name__})")
+
+            time.sleep(0.3 * attempt)
 
     if r.status_code >= 500:
         log.warning("%s %s %s -> %d", service, method, path, r.status_code)
