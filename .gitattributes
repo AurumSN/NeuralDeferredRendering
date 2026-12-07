@@ -1,0 +1,2 @@
+# Shell-скрипты должны оставаться с LF, иначе bash в Git Bash/WSL/Docker их не запустит.
+*.sh text eol=lf
