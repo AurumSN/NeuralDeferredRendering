@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import uuid
@@ -17,18 +18,21 @@ class StorageClient:
         self._c = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
         self._page = page_size
 
-    def _get(self, path, **params):
+    def request(self, method, path, **kwargs):
         try:
-            r = self._c.get(path, params=params)
+            return self._c.request(method, path, **kwargs)
         except httpx.HTTPError as e:
             raise StorageError(f"storage unreachable: {type(e).__name__}") from e
+
+    def _get(self, path, **params):
+        r = self.request("GET", path, params=params)
 
         if r.status_code != 200:
             raise StorageError(f"storage: GET {path} -> {r.status_code}: {r.text[:200]}")
 
         return r
 
-    def _paginate(self, path, **params):
+    def paginate(self, path, **params):
         items, offset = [], 0
 
         while True:
@@ -40,11 +44,11 @@ class StorageClient:
                 return items
 
     def list_frames(self, split=None):
-        return self._paginate("/frames", **({"split": split} if split else {}))
+        return self.paginate("/frames", **({"split": split} if split else {}))
 
     def fetch_frames(self, split, cache_dir, max_frames=None):
         frames = self.list_frames(split)[:max_frames]
-        sizes = {f["path"]: f["size_bytes"] for f in self._paginate("/files")}
+        sizes = {f["path"]: f["size_bytes"] for f in self.paginate("/files")}
         out, downloaded = [], 0
 
         for fr in frames:
@@ -65,6 +69,35 @@ class StorageClient:
                  split, len(out), downloaded, len(out) - downloaded)
 
         return out
+
+    def ensure_local(self, rel, cache_dir):
+        size = next((f["size_bytes"] for f in self.paginate("/files", prefix=rel) if f["path"] == rel), None)
+
+        if size is None:
+            raise StorageError(f"file not found in storage: {rel}")
+
+        local = Path(cache_dir) / rel
+
+        if not (local.is_file() and local.stat().st_size == size):
+            self._download(rel, local)
+
+        return local
+
+    def upload_file(self, rel, local_path):
+        data = Path(local_path).read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        r = self.request("PUT", f"/files/{rel}", content=data, headers={"X-Content-SHA256": digest})
+
+        if r.status_code not in (200, 201):
+            raise StorageError(f"storage: PUT /files/{rel} -> {r.status_code}: {r.text[:200]}")
+
+        return {"path": rel, "size_bytes": len(data), "sha256": digest}
+
+    def delete_file(self, rel):
+        r = self.request("DELETE", f"/files/{rel}")
+
+        if r.status_code not in (204, 404):
+            raise StorageError(f"storage: DELETE /files/{rel} -> {r.status_code}: {r.text[:200]}")
 
     def _download(self, rel, local):
         local.parent.mkdir(parents=True, exist_ok=True)
