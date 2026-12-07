@@ -15,4 +15,5 @@ training:
   lr: 0.001
   loss: mse # mse | l1
   device: cpu # cpu | cuda | auto
+  feature_cache_gb: 6.0
   seed: 0

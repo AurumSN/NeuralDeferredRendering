@@ -1,0 +1,17 @@
+services:
+  ml-service:
+    build:
+      context: ./services/ml-service
+      args:
+        PYTHON_VERSION: "3.13"
+        TORCH_VERSION: "2.15.0"
+        TORCH_INDEX: https://download.pytorch.org/whl/cu132
+    environment:
+      ML_TRAIN_DEVICE: auto
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

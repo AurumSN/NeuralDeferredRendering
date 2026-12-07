@@ -20,7 +20,7 @@ from .pngio import png_b64
 from .registry import ModelNotFound, ModelNotReady, ModelRegistry, RegistryError, summarize
 from .storage_client import StorageError
 from .trainer import make_dataset, run_training
-from .training import evaluate, pick_device
+from .training import evaluate, resolve_device
 
 NAME = r"^[A-Za-z0-9_-]{1,64}$"
 
@@ -77,7 +77,11 @@ def create_app(cfg, log, storage):
     tr_cfg = cfg.get("training", {})
     feat_cfg = cfg.get("features", {})
     md_cfg = cfg.get("model_defaults", {})
-    device = pick_device(tr_cfg.get("device", "cpu"))
+    device, device_info = resolve_device(tr_cfg.get("device", "cpu"))
+    cache_gb = float(tr_cfg.get("feature_cache_gb", 6.0))
+    if device_info.get("warning"):
+        log.warning(device_info["warning"])
+    log.info("compute device: %s", device_info)
     registry = ModelRegistry(storage, cache_dir)
     jobs = JobManager()
     loaded, loaded_lock = OrderedDict(), threading.Lock()
@@ -169,7 +173,8 @@ def create_app(cfg, log, storage):
     @app.get("/info")
     def info():
         return {"architectures": sorted(ARCHITECTURES), "groups": list(GROUPS), "defaults": defaults(),
-                "device": str(device), "torch": torch.__version__}
+                "device": str(device), "torch": torch.__version__, "device_info": device_info,
+                "feature_cache_gb": cache_gb}
 
     @app.get("/summary")
     def summary():
@@ -210,7 +215,7 @@ def create_app(cfg, log, storage):
             raise HTTPException(422, f"bad model params: {e}")
 
         try:
-            job = jobs.submit("train", full, lambda j: run_training(j, full, storage, registry, cache_dir, device))
+            job = jobs.submit("train", full, lambda j: run_training(j, full, storage, registry, cache_dir, device, cache_gb))
         except JobBusy as e:
             raise HTTPException(409, str(e))
 
@@ -276,7 +281,7 @@ def create_app(cfg, log, storage):
     def evaluate_model(req: EvaluateRequest):
         record = resolve(req)
         model, spec = get_model(record)
-        ds, frames = make_dataset(storage, req.split, cache_dir, spec, req.max_frames)
+        ds, frames = make_dataset(storage, req.split, cache_dir, spec, req.max_frames, device, cache_gb)
 
         if len(ds) == 0:
             raise HTTPException(404, f"no frames in split {req.split!r}")

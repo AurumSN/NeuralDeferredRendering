@@ -177,9 +177,26 @@ curl -X POST localhost:8080/scenarios/ablation -H "content-type: application/jso
 
 ### GPU
 
-`training.device` в `services/ml-service/config.yaml`: `cpu`, `cuda` или `auto`. Образ по умолчанию содержит сборку PyTorch для CPU.
-Для обучения на видеокарте нужны CUDA-сборка PyTorch в `services/ml-service/requirements.txt`, NVIDIA Container Toolkit
-и доступ к GPU у сервиса в `docker-compose.yml`.
+Настройки в `services/ml-service/config.yaml` (секция `training`):
+
+* `device`: `cpu`, `cuda`, `cuda:N` или `auto` (видеокарта, если доступна). Если видеокарта запрошена, но недоступна или в сборке PyTorch нет ядер для неё, сервис не падает, а переходит на CPU и пишет причину в лог и в `GET /info` ML Service (`device_info.warning`).
+* `feature_cache_gb`: признаки всех кадров считаются один раз и хранятся тензорами на выбранном устройстве (на GPU обучение больше не ждёт numpy). Если признаки не помещаются в указанный объём, используется медленный режим «на лету»; `0` отключает кэш. Оценка памяти: около `кадры * 41 * H * W * 4` байт для 38 каналов признаков (128x128, 210 кадров ~ 0.5 ГБ; 256x256 ~ 2.1 ГБ; 512x512 ~ 8.4 ГБ).
+
+Запуск в Docker (Docker Desktop с WSL2 или NVIDIA Container Toolkit, актуальный драйвер NVIDIA):
+
+```
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+docker compose exec ml-service python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_arch_list())"
+docker compose logs ml-service | grep "compute device"     # device, gpu, capability, memory_gb
+```
+
+`docker-compose.gpu.yml` собирает образ ML Service с CUDA-сборкой PyTorch (аргументы `TORCH_VERSION`, `TORCH_INDEX`, `PYTHON_VERSION`) и выдаёт контейнеру видеокарту. Для RTX 5080 (Blackwell, sm_120) нужна сборка PyTorch не ниже 2.7 с CUDA 12.8 и выше; версия CUDA Toolkit на хосте для pip-колёс значения не имеет, важен только драйвер. Проверка без Docker:
+
+```
+python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_arch_list())"
+```
+
+В списке должно быть `sm_120`. Тесты: `python services/ml-service/tests/test_gpu.py` (на машине с видеокартой дополнительно проверяет CUDA).
 
 ## Тесты
 
