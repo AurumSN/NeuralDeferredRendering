@@ -6,3 +6,6 @@ services:
   storage: http://storage:8000
   ml-service: http://ml-service:8000
   visualization: http://visualization:8050
+http:
+  connect_timeout_sec: 3
+  read_timeout_sec: 30

@@ -132,7 +132,7 @@ def latest_model(name: str, db: Session = Depends(get_db)):
     
     return obj
 
-app.include_router(crud_router("/frames", Frame, FrameCreate, FrameUpdate, FrameOut, ["scene", "split"]))
+app.include_router(crud_router("/frames", Frame, FrameCreate, FrameUpdate, FrameOut, ["scene", "split", "gbuffer_path"]))
 app.include_router(crud_router("/models", ModelRecord, ModelCreate, ModelUpdate, ModelOut, ["name", "kind"]))
 app.include_router(crud_router("/experiments", Experiment, ExperimentCreate, ExperimentUpdate, ExperimentOut, ["scenario", "status"]))
 

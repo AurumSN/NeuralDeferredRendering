@@ -1,6 +1,12 @@
 import logging
+import time
 from pathlib import Path
-from fastapi import FastAPI
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from . import data, scenarios
 from .config import load_config
 
 cfg = load_config()
@@ -18,14 +24,30 @@ log = logging.getLogger(cfg["service_name"])
 app = FastAPI(title=cfg["service_name"])
 
 
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start = time.perf_counter()
+
+    try:
+        response = await call_next(request)
+    except Exception:
+        log.exception("%s %s -> unhandled error", request.method, request.url.path)
+
+        return JSONResponse({"detail": "internal server error"}, status_code=500)
+
+    ms = (time.perf_counter() - start) * 1000
+    target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    log.info("%s %s -> %d (%.1f ms)", request.method, target, response.status_code, ms)
+
+    return response
+
 
 @app.get("/health")
 def health():
     return {"service": cfg["service_name"], "status": "ok"}
 
-import httpx
 
-@app.get("/status")
+@app.get("/status", summary="Состояние всей системы")
 def status():
     result = {}
 
@@ -37,3 +59,7 @@ def status():
             result[name] = f"unreachable: {type(e).__name__}"
 
     return result
+
+
+app.include_router(scenarios.router)
+app.include_router(data.router)
