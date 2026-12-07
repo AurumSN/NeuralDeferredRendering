@@ -86,6 +86,7 @@
     <span id="t-unet" hidden>
       <label>Base <input id="t-base" type="number" min="4" max="64" value="24"></label>
       <label>Depth <input id="t-depth" type="number" min="1" max="5" value="3"></label>
+      <label>FiLM <select id="t-film" title="light-conditioned modulation of U-Net features"><option>none</option><option>global</option><option>spatial</option></select></label>
       <label>Hybrid <input id="t-hybrid" type="checkbox" checked title="head gets per-pixel features + U-Net context"></label>
     </span>
     <label>Fourier bands <input id="t-bands" type="number" min="0" max="10" value="4" title="uv Fourier features: 0 = only raw u, v"></label>
@@ -109,6 +110,7 @@
     <span id="a-unet" hidden>
       <label>Base <input id="a-base" type="number" min="4" max="64" value="24"></label>
       <label>Depth <input id="a-depth" type="number" min="1" max="5" value="3"></label>
+      <label>FiLM <select id="a-film" title="light-conditioned modulation of U-Net features"><option>none</option><option>global</option><option>spatial</option></select></label>
       <label>Hybrid <input id="a-hybrid" type="checkbox" checked title="head gets per-pixel features + U-Net context"></label>
     </span>
     <label>Fourier bands <input id="a-bands" type="number" min="0" max="10" value="4" title="uv Fourier features: 0 = only raw u, v"></label>
@@ -439,7 +441,7 @@ function archToggle(p) {
 function archBody(p) {
   const arch = $(`#${p}-arch`).value, common = { fourier_bands: +$(`#${p}-bands`).value, seed: +$(`#${p}-seed`).value };
   if (arch !== "unet") return { arch, ...common };
-  return { arch, ...common, params: { base: +$(`#${p}-base`).value, depth: +$(`#${p}-depth`).value, hybrid: $(`#${p}-hybrid`).checked } };
+  return { arch, ...common, params: { base: +$(`#${p}-base`).value, depth: +$(`#${p}-depth`).value, hybrid: $(`#${p}-hybrid`).checked, film: $(`#${p}-film`).value } };
 }
 
 let training = false;

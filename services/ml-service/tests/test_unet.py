@@ -87,5 +87,57 @@ after = evaluate(loaded, ds, 4, "cpu")
 assert spec2["arch"] == "unet" and abs(before["psnr"] - after["psnr"]) < 1e-4
 assert count_parameters(loaded) == count_parameters(model)
 
+# ---------------------------------------------------------------- FiLM
+for mode in ("global", "spatial"):
+    m, sp = new_model("unet", GROUPS, 4, {"base": 8, "depth": 2, "context": 8, "hidden": 16, "film": mode})
+    cond = sp["params"]["cond_channels"]
+    assert len(cond) == 7 + 3 and all(c < sp["in_channels"] for c in cond), cond        # light (7) + position (3)
+    base_m, _ = new_model("unet", GROUPS, 4, {"base": 8, "depth": 2, "context": 8, "hidden": 16})
+    xs = torch.rand(2, sp["in_channels"], 30, 22)
+
+    # at start FiLM is the identity: same weights without FiLM give the same output
+    missing = base_m.load_state_dict(m.state_dict(), strict=False)
+    assert not missing.missing_keys and all("film" in k for k in missing.unexpected_keys), missing
+    assert torch.allclose(m.eval()(xs), base_m.eval()(xs), atol=1e-6), mode
+
+    torch.nn.init.normal_(m.to_context.weight, std=0.5)                  # hybrid starts with the context switched off
+    base_m.load_state_dict(m.state_dict(), strict=False)
+
+    # after training FiLM has an effect and depends on the light channels
+    for q in list(m.film_enc.parameters()) + list(m.film_dec.parameters()):
+        torch.nn.init.normal_(q, std=0.3)
+
+    m.eval()
+    xl = xs.clone()
+    xl[:, cond[0]] += 0.7
+    assert not torch.allclose(m(xs), base_m(xs), atol=1e-4) and not torch.allclose(m(xs), m(xl), atol=1e-6), mode
+
+    # light-independent inputs do not move the FiLM branch
+    other = [i for i in range(sp["in_channels"]) if i not in cond]
+    assert m.cond_idx.tolist() == cond and len(other) > 0
+
+    # trains, does not collapse, survives a checkpoint round trip (spec carries cond_channels)
+    torch.manual_seed(0)
+    m, sp = new_model("unet", GROUPS, 4, {"base": 8, "depth": 2, "context": 8, "hidden": 16, "film": mode})
+    res = train(m, ds, ds, epochs=4, batch_size=4, lr=3e-3, device="cpu", seed=0)
+    assert res["history"][-1]["train_loss"] < res["history"][0]["train_loss"], mode
+
+    with torch.no_grad():
+        o = m.eval()(ds.x[:2])
+
+    assert o.std() > 1e-3, "FiLM model collapsed"
+    save_checkpoint(tmp / f"{mode}.pt", m, sp)
+    m2, sp2, _ = load_checkpoint(tmp / f"{mode}.pt")
+
+    with torch.no_grad():
+        assert torch.allclose(m2(ds.x[:2]), o, atol=1e-5)
+
+# no light group -> FiLM silently off (keeps the no-light ablation variant working); bad modes are rejected
+m, sp = new_model("unet", [g for g in GROUPS if g != "light"], 4, {"film": "spatial", "base": 8, "depth": 1})
+assert sp["params"]["film"] == "none" and "cond_channels" not in sp["params"] and m.film_enc is None
+raises(ValueError, new_model, "unet", GROUPS, 4, {"film": "weird"})
+raises(ValueError, build_model, "unet", cin, {"film": "global"})                  # no cond_channels given
+raises(ValueError, build_model, "unet", cin, {"film": "global", "cond_channels": [999]})
+
 print("U-Net parameters:", count_parameters(model))
 print("ALL OK")
