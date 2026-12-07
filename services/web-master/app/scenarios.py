@@ -4,6 +4,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 
+from . import experiments
 from .clients import detail, request
 
 log = logging.getLogger("web-master")
@@ -112,32 +113,19 @@ def _run_load_data(size, reset):
                 "Returns 207 if some frames failed to load.",
 )
 def load_data(size: int = Query(8, ge=1, le=64), reset: bool = False):
-    r = request("storage", "POST", "/experiments", json={
-        "scenario": "load_data", "params": {"size": size, "reset": reset}, "status": "running",
-    })
-
-    if r.status_code != 201:
-        raise HTTPException(502, f"storage: cannot create experiment: {r.status_code}: {detail(r)}")
-
-    exp_id = r.json()["id"]
-
-    def finish(status, result):
-        try:
-            request("storage", "PATCH", f"/experiments/{exp_id}", json={"status": status, "result": result})
-        except HTTPException:
-            log.exception("cannot update experiment %s", exp_id)
+    exp_id = experiments.create("load_data", {"size": size, "reset": reset})
 
     try:
         report = _run_load_data(size, reset)
     except HTTPException as e:
-        finish("failed", {"error": e.detail, "http_status": e.status_code})
+        experiments.update(exp_id, "failed", {"error": e.detail, "http_status": e.status_code})
         raise
     except Exception as e:
-        finish("failed", {"error": f"{type(e).__name__}: {e}"})
+        experiments.update(exp_id, "failed", {"error": f"{type(e).__name__}: {e}"})
         raise
 
     status = "failed" if report["failed"] else "done"
-    finish(status, report)
+    experiments.update(exp_id, status, report)
     log.info("load_data experiment=%d status=%s loaded=%d failed=%d",
              exp_id, status, report["loaded"], len(report["failed"]))
 
