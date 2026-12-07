@@ -6,7 +6,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from . import data, scenarios
+from . import data, ml_scenarios, scenarios
 from .config import load_config
 
 cfg = load_config()
@@ -62,4 +62,5 @@ def status():
 
 
 app.include_router(scenarios.router)
+app.include_router(ml_scenarios.router)
 app.include_router(data.router)

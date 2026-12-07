@@ -30,6 +30,10 @@ def _client(service):
     return client
 
 
+def option(section, key, default):
+    return _cfg.get(section, {}).get(key, default)
+
+
 def detail(response):
     try:
         return str(response.json()["detail"])

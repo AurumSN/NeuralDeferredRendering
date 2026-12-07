@@ -9,3 +9,6 @@ services:
 http:
   connect_timeout_sec: 3
   read_timeout_sec: 30
+scenarios:
+  poll_interval_sec: 1.0
+  job_timeout_sec: 1800
