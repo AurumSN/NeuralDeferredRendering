@@ -12,7 +12,7 @@ def _forward(path, params=None):
     return JSONResponse(r.json(), status_code=r.status_code)
 
 
-@router.get("/experiments", summary="История выполнения сценариев (фильтры: scenario, status; limit, offset)")
+@router.get("/experiments", summary="Scenario execution history (filters: scenario, status; limit, offset)")
 def list_experiments(req: Request):
     return _forward("/experiments", dict(req.query_params))
 
@@ -22,7 +22,7 @@ def get_experiment(experiment_id: int):
     return _forward(f"/experiments/{experiment_id}")
 
 
-@router.get("/frames", summary="Загруженные кадры (фильтры: scene, split, gbuffer_path; limit, offset)")
+@router.get("/frames", summary="Loaded frames (filters: scene, split, gbuffer_path; limit, offset)")
 def list_frames(req: Request):
     return _forward("/frames", dict(req.query_params))
 
@@ -32,7 +32,7 @@ def get_frame(frame_id: int):
     return _forward(f"/frames/{frame_id}")
 
 
-@router.get("/dataset", summary="Состояние источника данных и число загруженных кадров по split")
+@router.get("/dataset", summary="Data source state and number of loaded frames per split")
 def dataset():
     info = request("collector", "GET", "/info")
     stored = {}

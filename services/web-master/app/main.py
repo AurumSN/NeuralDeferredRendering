@@ -47,7 +47,7 @@ def health():
     return {"service": cfg["service_name"], "status": "ok"}
 
 
-@app.get("/status", summary="Состояние всей системы")
+@app.get("/status", summary="System status")
 def status():
     result = {}
 

@@ -106,10 +106,10 @@ def _run_load_data(size, reset):
 
 @router.post(
     "/load_data",
-    summary="Сценарий 1: загрузить батч кадров из Collector в Storage",
-    description="Берёт следующий батч у Collector, переносит файлы в Storage (с проверкой sha256) и "
-                "создаёт или обновляет записи в frames. reset=true начинает датасет сначала. "
-                "Ответ 207, если часть кадров не загрузилась.",
+    summary="Scenario 1: load a batch of frames from Collector into Storage",
+    description="Takes the next batch from Collector, transfers the files to Storage (sha256-verified) and "
+                "creates or updates the records in frames. reset=true restarts the dataset from the beginning. "
+                "Returns 207 if some frames failed to load.",
 )
 def load_data(size: int = Query(8, ge=1, le=64), reset: bool = False):
     r = request("storage", "POST", "/experiments", json={

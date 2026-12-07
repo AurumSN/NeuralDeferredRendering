@@ -325,14 +325,14 @@ def assign_splits(n_scenes, rng):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", default="data", help="каталог для .npz (по умолчанию data)")
+    ap = argparse.ArgumentParser(description="Generate a synthetic dataset for neural deferred shading.")
+    ap.add_argument("--out", default="data", help="output directory for .npz files (default: data)")
     ap.add_argument("--scenes", type=int, default=30)
     ap.add_argument("--frames-per-scene", type=int, default=10)
-    ap.add_argument("--size", type=int, default=128, help="разрешение кадра (size x size)")
+    ap.add_argument("--size", type=int, default=128, help="frame resolution (size x size)")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--tex-amp", type=float, default=0.5, help="0 — плоский цвет материала, 1 — полная процедурная текстура")
-    ap.add_argument("--preview", default="docs/dataset_preview.png", help="куда сохранить картинку-превью (пустая строка — не создавать)")
+    ap.add_argument("--tex-amp", type=float, default=0.5, help="0 = flat material color, 1 = full procedural texture")
+    ap.add_argument("--preview", default="docs/dataset_preview.png", help="where to save the preview image (empty string = skip)")
     ap.add_argument("--preview-rows", type=int, default=8)
     a = ap.parse_args()
     if a.scenes < 1 or a.frames_per_scene < 1 or a.size < 8 or not 0 <= a.tex_amp <= 1:
@@ -343,7 +343,7 @@ def main():
         try:
             from PIL import Image
         except ImportError:
-            print("Pillow не установлен — превью пропущено (pip install pillow)", file=sys.stderr)
+            print("Pillow is not installed, preview skipped (pip install pillow)", file=sys.stderr)
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -375,21 +375,21 @@ def main():
             if Image is not None and n in preview_ids:
                 panels.append(make_panel(fr))
             n += 1
-        print(f"сцена {s + 1}/{a.scenes} [{splits[s]}]  {time.time() - t0:.1f} c", flush=True)
+        print(f"scene {s + 1}/{a.scenes} [{splits[s]}]  {time.time() - t0:.1f} s", flush=True)
 
     if Image is not None and panels:
         Path(a.preview).parent.mkdir(parents=True, exist_ok=True)
         Image.fromarray(np.concatenate(panels, axis=0)).save(a.preview)
-        print(f"превью: {a.preview} (колонки: target | normal | material | depth)")
+        print(f"preview: {a.preview} (columns: target | normal | material | depth)")
 
     size_mb = sum((out / w).stat().st_size for w in written) / 1e6
-    print(f"\nкадров: {n} ({a.size}x{a.size}), сцен: {a.scenes}, размер на диске: {size_mb:.1f} МБ")
-    print("кадров по split:", split_frames)
+    print(f"\nframes: {n} ({a.size}x{a.size}), scenes: {a.scenes}, size on disk: {size_mb:.1f} MB")
+    print("frames per split:", split_frames)
     share = mat_px / mat_px.sum()
-    print("доля пикселей:", ", ".join(f"{MATERIAL_NAMES[i]} {share[i]:.1%}" for i in range(4)))
+    print("pixel share:", ", ".join(f"{MATERIAL_NAMES[i]} {share[i]:.1%}" for i in range(4)))
     stale = sorted(p.name for p in out.glob("*.npz") if p.name not in written)
     if stale:
-        print(f"ВНИМАНИЕ: в {out} остались {len(stale)} старых .npz от прошлых запусков", file=sys.stderr)
+        print(f"WARNING: {out} contains {len(stale)} stale .npz files from previous runs", file=sys.stderr)
 
 
 if __name__ == "__main__":
