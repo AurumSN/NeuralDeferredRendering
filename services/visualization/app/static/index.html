@@ -32,6 +32,11 @@
   table { border-collapse:collapse; width:100%; max-width:1100px; font-size:13px; } th, td { border:1px solid var(--line); padding:4px 8px; text-align:left; } th { background:#f2f4f7; }
   progress { width:260px; height:14px; } .muted { color:var(--muted); font-size:12px; }
   iframe { width:100%; max-width:1100px; height:620px; border:1px solid var(--line); margin-top:12px; background:#fff; }
+  .mgrid { display:grid; gap:14px; max-width:1400px; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); } .mcol figure { margin:0 0 10px; } .mcol canvas { width:100%; aspect-ratio:1; image-rendering:pixelated; border:1px solid var(--line); background:#000; display:block; }
+  .mcol figcaption { text-align:center; margin-top:3px; color:var(--muted); font-size:12px; } .mcol .title { font-weight:600; text-align:center; margin-bottom:3px; word-break:break-all; }
+  .mcol .head { display:flex; gap:4px; margin-bottom:4px; } .mcol .head select { min-width:0; flex:1; font-size:12px; padding:4px; } .mcol .sub { text-align:center; color:var(--muted); font-size:12px; min-height:16px; }
+  .mcol .best { color:var(--good); font-weight:600; }
+  button.small { font:inherit; padding:5px 11px; border:1px solid var(--line); background:#fff; border-radius:5px; cursor:pointer; }
   svg.chart { max-width:520px; width:100%; border:1px solid var(--line); background:#fff; }
 </style>
 </head>
@@ -56,6 +61,22 @@
   </div>
   <div class="metrics" id="c-metrics"></div>
   <div class="muted">Metrics are computed over geometry pixels only; background pixels are black in both images.</div>
+</section>
+
+<section id="tab-multi">
+  <div class="row">
+    <label>Split <select id="m-split"><option>test</option><option>val</option><option>train</option></select></label>
+    <label>Frame <select id="m-frame"></select></label>
+    <button class="small" id="m-prev" title="previous frame">&#9664;</button>
+    <button class="small" id="m-next" title="next frame">&#9654;</button>
+    <label>Error gain <input id="m-gain" type="range" min="1" max="12" value="4" style="min-width:120px"><span id="m-gain-v" class="muted">x4</span></label>
+    <label>Load ablation run <select id="m-abl"></select></label>
+    <button class="small" id="m-add">+ column</button>
+  </div>
+  <div id="m-msg"></div>
+  <div class="mgrid" id="m-grid"></div>
+  <div class="muted" style="margin-top:6px">Pick a model in each column, or load all variants of an ablation run at once. Up to 8 columns.
+    Each rendered pair is also recorded as an experiment of the <i>render</i> scenario.</div>
 </section>
 
 <section id="tab-train">
@@ -129,7 +150,7 @@ async function api(path, body) {
 }
 
 // ---------------------------------------------------------------- tabs and status
-const TABS = [["compare", "Compare"], ["train", "Train"], ["ablation", "Ablation"], ["data", "Data"]];
+const TABS = [["compare", "Compare"], ["multi", "Compare models"], ["train", "Train"], ["ablation", "Ablation"], ["data", "Data"]];
 const onShow = {};
 function show(name) {
   for (const [id] of TABS) { $("#tab-" + id).classList.toggle("active", id === name); $("#nav-" + id).classList.toggle("active", id === name); }
@@ -236,6 +257,144 @@ $("#c-split").onchange = async () => { await loadFrames(); doRender(); };
 $("#c-gain").oninput = () => { $("#c-gain-v").textContent = "x" + $("#c-gain").value; drawError(); };
 onShow.compare = async () => {
   try { await Promise.all([loadModels(), loadFrames()]); doRender(); } catch (e) { msg($("#c-msg"), e.message, true); }
+};
+
+
+// ---------------------------------------------------------------- compare several models
+const MAX_COLS = 8;
+let allModels = [], cols = [], renders = new Map(), refs = new Map(), multiSeq = 0;
+
+function modelLabel(m) {
+  const t = m.metrics && m.metrics.test && m.metrics.test.psnr;
+  return `${m.name} v${m.version}` + (t ? `  -  ${t.toFixed(2)} dB` : "");
+}
+const testPsnr = (m) => (m.metrics && m.metrics.test && m.metrics.test.psnr) || -1;
+
+function modelSelect(current) {
+  const groups = new Map();
+  for (const m of allModels) { if (!groups.has(m.name)) groups.set(m.name, []); groups.get(m.name).push(m); }
+  const ordered = [...groups.entries()].sort((a, b) => Math.max(...b[1].map(testPsnr)) - Math.max(...a[1].map(testPsnr)));
+  const sel = el("select", {}, el("option", { value: "" }, "- choose a model -"),
+    ...ordered.map(([name, ms]) => el("optgroup", { label: name }, ...ms.sort((a, b) => b.version - a.version).map((m) => el("option", { value: m.id }, modelLabel(m))))));
+  sel.value = current ? String(current) : "";
+  return sel;
+}
+
+async function fetchRender(modelId, frameId) {
+  const key = `${modelId}:${frameId}`;
+  if (renders.has(key)) return renders.get(key);
+  const r = await api("scenarios/render", { model_id: modelId, frame_id: frameId, include_images: true });
+  const [target, pred] = await Promise.all([loadImage(r.images.target_png), loadImage(r.images.prediction_png)]);
+  const entry = { model: r.model, metrics: r.metrics, pred: draw(el("canvas"), pred), target: draw(el("canvas"), target) };
+  if (renders.size > 80) renders.clear();
+  renders.set(key, entry);
+  refs.set(String(frameId), entry.target);
+
+  return entry;
+}
+
+function paint(canvas, imageData) {
+  canvas.width = imageData.width; canvas.height = imageData.height;
+  canvas.getContext("2d").putImageData(imageData, 0, 0);
+}
+
+function errorImage(ref, pred, gain) {
+  const out = new ImageData(ref.width, ref.height);
+  for (let i = 0; i < ref.data.length; i += 4) {
+    const d = (Math.abs(ref.data[i] - pred.data[i]) + Math.abs(ref.data[i + 1] - pred.data[i + 1]) + Math.abs(ref.data[i + 2] - pred.data[i + 2])) / (3 * 255);
+    const [r, g, b] = heat(d * gain);
+    out.data[i] = r; out.data[i + 1] = g; out.data[i + 2] = b; out.data[i + 3] = 255;
+  }
+  return out;
+}
+
+function buildGrid(frameId, results) {
+  const ref = refs.get(String(frameId)), gain = +$("#m-gain").value, kids = [];
+  const scored = results.filter((x) => x && x.entry).map((x) => x.entry.metrics.psnr), best = scored.length > 1 ? Math.max(...scored) : null;
+  if (ref) {
+    const cv = el("canvas"); paint(cv, ref);
+    kids.push(el("div", { class: "mcol" }, el("div", { class: "head" }, el("div", { class: "title", style: "flex:1;padding:4px" }, "Reference")), el("figure", {}, cv, el("figcaption", {}, "ground truth"))));
+  }
+  cols.forEach((col, i) => {
+    const sel = modelSelect(col.id);
+    sel.onchange = () => { cols[i] = { id: sel.value ? +sel.value : null, label: null }; refresh(); };
+    const rm = el("button", { class: "small", title: "remove column" }, "\u00d7");
+    rm.onclick = () => { cols.splice(i, 1); refresh(); };
+    const x = results[i], body = [el("div", { class: "head" }, sel, rm), el("div", { class: "sub" }, col.label ? `ablation: ${col.label}` : "")];
+    if (x && x.entry) {
+      const pcv = el("canvas"), ecv = el("canvas"), m = x.entry.metrics;
+      paint(pcv, x.entry.pred);
+      if (ref) paint(ecv, errorImage(ref, x.entry.pred, gain));
+      body.push(el("figure", {}, pcv, el("figcaption", { class: m.psnr === best ? "best" : "" }, `PSNR ${fmt(m.psnr)} dB, SSIM ${fmt(m.ssim, 3)}` + (m.psnr === best ? " \u2605" : ""))),
+        el("figure", {}, ecv, el("figcaption", {}, "absolute error")));
+    } else if (x && x.error) {
+      body.push(el("div", { class: "msg err" }, x.error));
+    }
+    kids.push(el("div", { class: "mcol" }, ...body));
+  });
+  fill($("#m-grid"), ...kids);
+  $("#m-add").disabled = cols.length >= MAX_COLS;
+}
+
+async function refresh() {
+  const frame = $("#m-frame").value, seq = ++multiSeq;
+  if (!frame) return buildGrid(frame, []);
+  if (!cols.length) { buildGrid(frame, []); return msg($("#m-msg"), "Add a column and choose a model.", false); }
+  if (cols.some((c) => c.id && !renders.has(`${c.id}:${frame}`))) msg($("#m-msg"), "Rendering...", false);
+  const results = await Promise.all(cols.map((c) => c.id ? fetchRender(c.id, +frame).then((entry) => ({ entry }), (e) => ({ error: e.message })) : null));
+  if (seq !== multiSeq) return;
+  buildGrid(frame, results);
+  msg($("#m-msg"), "");
+}
+
+async function loadMultiFrames() {
+  const split = $("#m-split").value, keep = $("#m-frame").value;
+  const items = (await api(`frames?split=${split}&limit=200`)).items;
+  fill($("#m-frame"), ...items.map((f) => el("option", { value: f.id }, `#${f.id}  ${f.scene}`)));
+  if (keep && [...$("#m-frame").options].some((o) => o.value === keep)) $("#m-frame").value = keep;
+  if (!items.length) msg($("#m-msg"), `No ${split} frames in Storage - load data on the Data tab.`, false);
+}
+
+async function loadAblationRuns() {
+  const first = await api("experiments?scenario=ablation&limit=1");
+  const items = (await api(`experiments?scenario=ablation&limit=30&offset=${Math.max(0, first.total - 30)}`)).items
+    .filter((e) => e.result && (e.result.variants || []).some((v) => v.model_id)).sort((a, b) => b.id - a.id);
+  fill($("#m-abl"), el("option", { value: "" }, "- choose a run -"),
+    ...items.map((e) => el("option", { value: e.id }, `#${e.id}  ${e.params.name_prefix || "abl"}, ${e.result.variants.filter((v) => v.model_id).length} variants, ${e.params.epochs || "?"} epochs`)));
+}
+
+async function loadAblationColumns(id) {
+  const st = await api(`scenarios/ablation/${id}`);
+  cols = (st.variants || []).filter((v) => v.model_id).slice(0, MAX_COLS).map((v) => ({ id: v.model_id, label: v.label }));
+  refresh();
+}
+
+function stepFrame(delta) {
+  const sel = $("#m-frame"), i = sel.selectedIndex + delta;
+  if (i < 0 || i >= sel.options.length) return;
+  sel.selectedIndex = i;
+  refresh();
+}
+
+$("#m-frame").onchange = refresh;
+$("#m-prev").onclick = () => stepFrame(-1);
+$("#m-next").onclick = () => stepFrame(1);
+$("#m-split").onchange = async () => { await loadMultiFrames(); refresh(); };
+$("#m-gain").oninput = () => { $("#m-gain-v").textContent = "x" + $("#m-gain").value; refresh(); };
+$("#m-add").onclick = () => { if (cols.length < MAX_COLS) { cols.push({ id: null, label: null }); refresh(); } };
+$("#m-abl").onchange = () => { const v = $("#m-abl").value; if (v) loadAblationColumns(v).catch((e) => msg($("#m-msg"), e.message, true)); };
+onShow.multi = async () => {
+  try {
+    allModels = (await api("models")).items.filter((m) => m.ready);
+    await Promise.all([loadMultiFrames(), loadAblationRuns()]);
+
+    if (!cols.length) {
+      const seen = new Set();
+      cols = [...allModels].sort((a, b) => testPsnr(b) - testPsnr(a)).filter((m) => !seen.has(m.name) && seen.add(m.name)).slice(0, 2).map((m) => ({ id: m.id, label: null }));
+    }
+
+    refresh();
+  } catch (e) { msg($("#m-msg"), e.message, true); }
 };
 
 // ---------------------------------------------------------------- train
