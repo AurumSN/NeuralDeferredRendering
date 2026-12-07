@@ -44,7 +44,7 @@ flowchart LR
 
 ```bash
 pip install numpy pillow                 # для генератора (или: pip install -r requirements.txt)
-python scripts/generate_dataset.py       # 300 кадров 128x128 в data/
+python scripts/generate_dataset.py       # 300 кадров 128x128 в data/ (больше деталей: --size 256)
 cp .env.example .env                     # параметры PostgreSQL (при необходимости измените пароль)
 docker compose up -d --build             # первая сборка долгая: ставится PyTorch
 ```
@@ -112,8 +112,8 @@ curl -X POST localhost:8080/scenarios/ablation -H "content-type: application/jso
 
 * **Compare**: эталон, выход сети и карта абсолютной ошибки для выбранных модели и кадра; PSNR, SSIM, MSE.
 * **Compare models**: до 8 колонок, в каждой своя модель; можно загрузить сразу все варианты запуска ablation. Лучшая по PSNR модель отмечена.
-* **Train**: запуск обучения (имя, эпохи, lr, loss, группы признаков), прогресс и график потерь.
-* **Ablation**: запуск, таблица вариантов, история запусков и встроенный отчёт.
+* **Train**: запуск обучения (имя, архитектура `mlp` или `unet` с параметрами Base, Depth, Hybrid, число Fourier bands, seed, эпохи, lr, loss, группы признаков), прогресс и график потерь.
+* **Ablation**: запуск (те же архитектура, Fourier bands и seed), таблица вариантов, история запусков и встроенный отчёт.
 * **Data**: состояние Collector и Storage, загрузка батчей, журнал экспериментов.
 * В шапке: состояние всех сервисов (обновляется каждые 10 секунд).
 
@@ -146,7 +146,7 @@ curl -X POST localhost:8080/scenarios/ablation -H "content-type: application/jso
 | все | `service_name`, `port`, `log_file` (логи также доступны в `./logs`) |
 | Collector | `dataset_dir`, `file_pattern`, `batch_size`, `max_batch_size` |
 | Storage | `db.*` (хост, число повторов подключения), `files_dir`, `max_file_mb` |
-| ML Service | `storage_url`, `cache_dir`, `features.groups`, `features.fourier_bands`, `model_defaults.arch/params`, `training.epochs/batch_size/lr/loss/device/seed` |
+| ML Service | `storage_url`, `cache_dir`, `features.groups`, `features.fourier_bands`, `model_defaults.arch/params`, `training.epochs/batch_size/lr/loss/device/feature_cache_gb/seed` (`device` можно переопределить переменной окружения `ML_TRAIN_DEVICE`) |
 | Web Master | `services.*` (адреса сервисов), `http.*` (таймауты), `scenarios.*` (период опроса, лимит времени задачи) |
 | Visualization | `web_master_url`, `http.*` |
 
@@ -166,9 +166,9 @@ curl -X POST localhost:8080/scenarios/ablation -H "content-type: application/jso
 
 ## ML Service
 
-* **Признаки** (до 38 каналов): `normal`, `view`, `light` (направление, затухание, цвет), `material` (one-hot),
+* **Признаки** (38 каналов при `fourier_bands=4`; число каналов uv растёт с числом полос): `normal`, `view`, `light` (направление, затухание, цвет), `material` (one-hot),
   `uv` (с признаками Фурье), `position`, `depth`. Группы выбираются при обучении.
-* **Модель**: попиксельный MLP (свёртки 1×1, выход через sigmoid). Архитектуры регистрируются в `nets.ARCHITECTURES`.
+* **Модель**: попиксельный MLP (свёртки 1×1) или U-Net (см. «Архитектуры»); выход через sigmoid. Архитектуры регистрируются в `nets.ARCHITECTURES`.
 * **Обучение**: Adam, MSE или L1 с маской геометрии, метрики PSNR и SSIM по пикселям геометрии, выбор лучшей эпохи по val PSNR,
   разбиение train/val/test по **сценам** (в тесте только незнакомые сцены), воспроизводимость по `seed`.
 * **Реестр моделей**: метаданные в таблице `models` (версия назначается автоматически), веса в Storage по пути `models/<имя>/v<N>/model.pt`.
@@ -203,6 +203,31 @@ python -c "import torch; print(torch.__version__, torch.cuda.is_available(), tor
 
 В списке должно быть `sm_120`. Тесты: `python services/ml-service/tests/test_gpu.py` (на машине с видеокартой дополнительно проверяет CUDA).
 
+## Результаты экспериментов
+
+Датасет 256x256, разбиение по сценам. Значения: PSNR на тестовых (незнакомых) сценах, дБ; запуски выполнены через вкладки Train и Ablation. Это результаты по одному seed (если не указано иное): разница меньше 0,3 дБ лежит в пределах разброса между запусками.
+
+**Вклад групп признаков** (30 эпох, seed 0, в ablation убирается одна группа):
+
+| Вариант | MLP | U-Net (hybrid) |
+|---|---|---|
+| все признаки | 25,04 | 25,93 |
+| без `light` | 17,75 | 17,74 |
+| без `material` | 23,18 | 23,62 |
+| без `normal` | 22,66 | 24,88 |
+| без `view` | 25,14 | 26,45 |
+| без `uv` | 25,26 | 26,38 |
+| без `position` | 25,11 | 26,42 |
+| без `depth` | 25,15 | 26,37 |
+
+Свет, материал и нормали существенно важны; `view`, `uv`, `position`, `depth` по отдельности значимого вклада не дают. U-Net лучше MLP примерно на 1 дБ при тех же условиях.
+
+**Число полос Фурье у uv** (U-Net hybrid, 30 эпох, три seed, среднее PSNR): 0 полос: 26,40; 2: 26,30; 4: 26,11; 8: 26,19. На небольшой модели и 30 эпохах высокие полосы дают периодические артефакты на сфере и стене. При 100 эпохах и более ёмкой модели (`base=32, depth=4`) картина обратная: 10 полос дали 27,84 против 27,43 при 0 полосах, и часть швов кирпича стала воспроизводиться. Эффект зависит от ёмкости модели и длительности обучения.
+
+**FiLM** (модуляция признаков U-Net светом, 100 эпох, `base=32, depth=4`, 10 полос): без FiLM 27,84; `global` 27,77; `spatial` 28,10 и 27,85 в двух запусках. Заметного эффекта на тени FiLM не показал: разница лежит в пределах разброса между запусками.
+
+**Потеря**: L1 даёт заметно более резкие границы теней, чем MSE.
+
 ## Тесты
 
 Тесты не требуют запущенных сервисов: зависимости заменены заглушками (`httpx.MockTransport`, SQLite). Зависимости: `pip install -r requirements.txt`.
@@ -212,13 +237,15 @@ python services/ml-service/tests/test_stage1.py       # признаки, кли
 python services/ml-service/tests/test_stage2.py       # метрики, обучение, чекпоинты
 python services/ml-service/tests/test_stage3.py       # реестр моделей
 python services/ml-service/tests/test_stage4.py       # REST API ML Service
+python services/ml-service/tests/test_gpu.py          # выбор устройства, кэш признаков (CUDA-часть только при наличии видеокарты)
+python services/ml-service/tests/test_unet.py         # U-Net: формы, размеры, контекст, обучение, чекпоинт
 (cd services/collector     && PYTHONPATH=. python tests/test_collector.py)
 (cd services/storage       && PYTHONPATH=. python tests/test_files.py)
 (cd services/web-master    && PYTHONPATH=. python tests/test_scenarios.py && PYTHONPATH=. python tests/test_ml_scenarios.py)
 (cd services/visualization && PYTHONPATH=. python tests/test_visualization.py)
 ```
 
-Успешный тест печатает `ALL OK`. В PowerShell вместо `PYTHONPATH=. python ...` используйте `$env:PYTHONPATH="."; python ...`.
+Тесты ML Service сами создают маленький датасет через `scripts/generate_dataset.py`. Успешный тест печатает `ALL OK`. В PowerShell вместо `PYTHONPATH=. python ...` используйте `$env:PYTHONPATH="."; python ...`.
 
 ## Структура репозитория
 
@@ -235,12 +262,13 @@ services/
   web-master/            Web Master     (app/: scenarios, ml_scenarios, report, clients, data, ...)
   visualization/         Visualization  (app/static/index.html: интерфейс)
 docker-compose.yml
+docker-compose.gpu.yml      дополнение для обучения на видеокарте
 .env.example
 requirements.txt         зависимости для генератора и тестов вне Docker
 ```
 
 ## Ограничения и планы
 
-* Попиксельный MLP не видит соседних пикселей, поэтому не воспроизводит тени от соседней геометрии; для этого планируется U-Net.
+* Попиксельный MLP не видит соседних пикселей и не воспроизводит тени от соседней геометрии. U-Net с контекстом воспроизводит мягкие тени, но резкие границы теней и тонкие швы кирпича остаются размытыми; потеря L1 даёт более резкие тени, чем MSE.
 * Одновременно выполняется одна задача обучения и один запуск ablation. Фоновые задачи живут в памяти процесса и теряются при перезапуске сервиса.
-* Реализованы: обучение на GPU и U-Net (`arch: unet`). Планы: датасет большего разрешения, зеркальный материал, обучаемый кодировщик материала.
+* Реализованы: обучение на GPU, U-Net (`arch: unet`), датасет 256x256. Планы: зеркальный материал, обучаемый кодировщик материала, автоматический прогон нескольких seed.
