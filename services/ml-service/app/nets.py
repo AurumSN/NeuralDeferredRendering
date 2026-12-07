@@ -1,5 +1,7 @@
 from torch import nn
 
+from .features import check_groups, num_channels
+
 
 class PixelMLP(nn.Module):
     def __init__(self, in_channels, hidden=64, layers=4):
@@ -43,3 +45,13 @@ def describe(model, arch, in_channels, params=None):
         "parameters": count_parameters(model),
         "layers": [str(m) for m in model.modules() if not isinstance(m, (type(model), nn.Sequential))],
     }
+
+
+def new_model(arch, groups, bands, params=None):
+    groups = check_groups(groups)
+    in_channels = num_channels(groups, bands)
+    model = build_model(arch, in_channels, params)
+    spec = {"arch": arch, "params": dict(params or {}), "groups": groups,
+            "fourier_bands": bands, "in_channels": in_channels}
+
+    return model, spec
