@@ -6,8 +6,8 @@ from .clients import detail, request
 router = APIRouter(tags=["data"])
 
 
-def _forward(path, params=None):
-    r = request("storage", "GET", path, params=params)
+def _forward(path, params=None, service="storage"):
+    r = request(service, "GET", path, params=params)
 
     return JSONResponse(r.json(), status_code=r.status_code)
 
@@ -47,3 +47,13 @@ def dataset():
         "collector": info.json() if info.status_code == 200 else {"error": detail(info)},
         "stored_frames": stored,
     }
+
+
+@router.get("/models", summary="Registered models (filters: name, kind); weights are stored in Storage by ML Service")
+def list_models(req: Request):
+    return _forward("/models", dict(req.query_params), service="ml-service")
+
+
+@router.get("/models/{model_id}")
+def get_model(model_id: int):
+    return _forward(f"/models/{model_id}", service="ml-service")

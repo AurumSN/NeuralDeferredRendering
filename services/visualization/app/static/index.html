@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neural deferred shading</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#d9dde3; --text:#1f2328; --muted:#667085; --accent:#2f5fa8; --bad:#b42318; --good:#177245; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:10px 20px; display:flex; flex-wrap:wrap; gap:14px; align-items:center; }
+  header h1 { font-size:17px; margin:0 12px 0 0; }
+  .chip { padding:2px 9px; border-radius:10px; font-size:12px; border:1px solid var(--line); }
+  .chip.ok { color:var(--good); border-color:#9fd3b6; } .chip.bad { color:var(--bad); border-color:#e5a29b; }
+  nav { display:flex; gap:4px; padding:10px 20px 0; }
+  nav button { border:1px solid var(--line); border-bottom:none; background:#eceff3; padding:7px 16px; border-radius:6px 6px 0 0; cursor:pointer; font:inherit; }
+  nav button.active { background:var(--card); font-weight:600; }
+  main { background:var(--card); border-top:1px solid var(--line); padding:18px 20px 30px; min-height:70vh; }
+  section { display:none; } section.active { display:block; }
+  .row { display:flex; flex-wrap:wrap; gap:12px 18px; align-items:flex-end; margin-bottom:14px; }
+  label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  select, input[type=text], input[type=number] { font:inherit; padding:5px 7px; border:1px solid var(--line); border-radius:5px; min-width:130px; background:#fff; color:var(--text); }
+  button.act { font:inherit; padding:6px 16px; border-radius:5px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  button.act:disabled { opacity:.5; cursor:default; }
+  button.link { font:inherit; border:none; background:none; color:var(--accent); cursor:pointer; text-decoration:underline; padding:0; }
+  .groups { display:flex; flex-wrap:wrap; gap:4px 14px; } .groups label { flex-direction:row; align-items:center; gap:5px; color:var(--text); font-size:13px; }
+  .imgs { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:14px; max-width:1100px; }
+  .imgs figure { margin:0; } .imgs canvas { width:100%; aspect-ratio:1; image-rendering:pixelated; border:1px solid var(--line); background:#000; display:block; }
+  .imgs figcaption { text-align:center; margin-top:4px; color:var(--muted); }
+  .metrics { display:flex; gap:22px; margin:12px 0 4px; } .metrics b { font-size:18px; display:block; } .metrics span { color:var(--muted); font-size:12px; }
+  .msg { padding:8px 12px; border-radius:6px; margin:8px 0; background:#eef2f9; } .msg.err { background:#fdecea; color:var(--bad); }
+  table { border-collapse:collapse; width:100%; max-width:1100px; font-size:13px; } th, td { border:1px solid var(--line); padding:4px 8px; text-align:left; } th { background:#f2f4f7; }
+  progress { width:260px; height:14px; } .muted { color:var(--muted); font-size:12px; }
+  iframe { width:100%; max-width:1100px; height:620px; border:1px solid var(--line); margin-top:12px; background:#fff; }
+  svg.chart { max-width:520px; width:100%; border:1px solid var(--line); background:#fff; }
+</style>
+</head>
+<body>
+<header><h1>Neural deferred shading</h1><div id="status" class="row" style="margin:0"></div></header>
+<nav id="tabs"></nav>
+<main>
+
+<section id="tab-compare">
+  <div class="row">
+    <label>Model <select id="c-model"></select></label>
+    <label>Split <select id="c-split"><option>test</option><option>val</option><option>train</option></select></label>
+    <label>Frame <select id="c-frame"></select></label>
+    <label>Error gain <input id="c-gain" type="range" min="1" max="12" value="4" style="min-width:120px"><span id="c-gain-v" class="muted">x4</span></label>
+    <button class="act" id="c-go">Render</button>
+  </div>
+  <div id="c-msg"></div>
+  <div class="imgs">
+    <figure><canvas id="cv-ref"></canvas><figcaption>Reference (ground truth)</figcaption></figure>
+    <figure><canvas id="cv-pred"></canvas><figcaption>Network output</figcaption></figure>
+    <figure><canvas id="cv-err"></canvas><figcaption>Absolute error (brighter = larger)</figcaption></figure>
+  </div>
+  <div class="metrics" id="c-metrics"></div>
+  <div class="muted">Metrics are computed over geometry pixels only; background pixels are black in both images.</div>
+</section>
+
+<section id="tab-train">
+  <div class="row">
+    <label>Model name <input id="t-name" type="text" value="mlp"></label>
+    <label>Epochs <input id="t-epochs" type="number" min="1" max="1000" value="10"></label>
+    <label>Learning rate <input id="t-lr" type="number" step="0.0001" value="0.001"></label>
+    <label>Loss <select id="t-loss"><option>mse</option><option>l1</option></select></label>
+    <button class="act" id="t-go">Train</button>
+  </div>
+  <div class="row"><div><div class="muted">Feature groups</div><div class="groups" id="t-groups"></div></div></div>
+  <div id="t-msg"></div>
+  <div id="t-progress"></div>
+  <div id="t-chart"></div>
+  <div id="t-result"></div>
+</section>
+
+<section id="tab-ablation">
+  <div class="row">
+    <label>Name prefix <input id="a-prefix" type="text" value="abl"></label>
+    <label>Epochs <input id="a-epochs" type="number" min="1" max="1000" value="10"></label>
+    <button class="act" id="a-go">Run ablation</button>
+  </div>
+  <div class="row"><div><div class="muted">Feature groups to test (each is removed in turn)</div><div class="groups" id="a-groups"></div></div></div>
+  <div id="a-msg"></div>
+  <div id="a-table"></div>
+  <h3>Previous runs</h3>
+  <div id="a-history"></div>
+  <iframe id="a-report" title="Ablation report" hidden></iframe>
+</section>
+
+<section id="tab-data">
+  <div id="d-info"></div>
+  <div class="row" style="margin-top:12px">
+    <label>Batch size <input id="d-size" type="number" min="1" max="64" value="8"></label>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input id="d-reset" type="checkbox"> restart dataset</label>
+    <button class="act" id="d-go">Load batch into Storage</button>
+  </div>
+  <div id="d-msg"></div>
+  <h3>Recent experiments</h3>
+  <div id="d-exps"></div>
+</section>
+
+</main>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const GROUPS = ["normal", "view", "light", "material", "uv", "position", "depth"];
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) { if (k === "class") e.className = v; else e.setAttribute(k, v); }
+  for (const k of kids) e.append(k);
+  return e;
+}
+function fill(node, ...kids) { node.replaceChildren(...kids); }
+function msg(node, text, isErr) { fill(node, text ? el("div", { class: "msg" + (isErr ? " err" : "") }, text) : ""); }
+function fmt(x, n = 2) { return typeof x === "number" ? x.toFixed(n) : "-"; }
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch("/api/" + path, opts);
+  const text = await r.text();
+  let data = text;
+  try { data = JSON.parse(text); } catch (e) { /* not JSON */ }
+  if (!r.ok && r.status !== 207) {
+    const d = data && data.detail;
+    throw new Error(d ? (typeof d === "string" ? d : JSON.stringify(d)) : "HTTP " + r.status);
+  }
+  return data;
+}
+
+// ---------------------------------------------------------------- tabs and status
+const TABS = [["compare", "Compare"], ["train", "Train"], ["ablation", "Ablation"], ["data", "Data"]];
+const onShow = {};
+function show(name) {
+  for (const [id] of TABS) { $("#tab-" + id).classList.toggle("active", id === name); $("#nav-" + id).classList.toggle("active", id === name); }
+  if (onShow[name]) onShow[name]();
+  location.hash = name;
+}
+for (const [id, title] of TABS) {
+  const b = el("button", { id: "nav-" + id }, title);
+  b.onclick = () => show(id);
+  $("#tabs").append(b);
+}
+
+async function refreshStatus() {
+  try {
+    const s = await api("status");
+    fill($("#status"), ...Object.entries(s).map(([k, v]) => el("span", { class: "chip " + (v === "ok" ? "ok" : "bad"), title: v }, k + ": " + (v === "ok" ? "ok" : "down"))));
+  } catch (e) {
+    fill($("#status"), el("span", { class: "chip bad" }, "web-master: " + e.message));
+  }
+}
+
+function groupBoxes(node) {
+  fill(node, ...GROUPS.map((g) => el("label", {}, el("input", { type: "checkbox", value: g, checked: "" }), g)));
+}
+const checked = (node) => [...node.querySelectorAll("input:checked")].map((i) => i.value);
+
+// ---------------------------------------------------------------- compare
+let renderSeq = 0, errData = null, preselect = null;
+
+async function loadModels(selectId) {
+  const sel = $("#c-model"), keep = selectId || preselect || sel.value;
+  preselect = null;
+  const items = (await api("models")).items.sort((a, b) => a.name.localeCompare(b.name) || b.version - a.version);
+  fill(sel, ...items.map((m) => {
+    const t = m.metrics && m.metrics.test && m.metrics.test.psnr;
+    const o = el("option", { value: m.id }, `${m.name} v${m.version}` + (m.ready ? "" : " (no weights)") + (t ? `  -  test PSNR ${t.toFixed(2)}` : ""));
+    if (!m.ready) o.disabled = true;
+    return o;
+  }));
+  if (keep && [...sel.options].some((o) => o.value == keep)) sel.value = keep;
+  if (!items.length) msg($("#c-msg"), "No trained models yet - use the Train tab.", false);
+}
+
+async function loadFrames() {
+  const split = $("#c-split").value;
+  const items = (await api(`frames?split=${split}&limit=200`)).items;
+  fill($("#c-frame"), ...items.map((f) => el("option", { value: f.id }, `#${f.id}  ${f.scene}`)));
+  if (!items.length) msg($("#c-msg"), `No ${split} frames in Storage - load data on the Data tab.`, false);
+}
+
+function loadImage(b64) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("bad image")); i.src = "data:image/png;base64," + b64; });
+}
+function draw(canvas, img) {
+  canvas.width = img.width; canvas.height = img.height;
+  const c = canvas.getContext("2d"); c.drawImage(img, 0, 0);
+  return c.getImageData(0, 0, img.width, img.height);
+}
+function heat(v) {            // 0..1 -> black, red, yellow, white
+  const t = Math.min(1, Math.max(0, v));
+  return [Math.min(255, t * 3 * 255), Math.min(255, Math.max(0, t * 3 - 1) * 255), Math.min(255, Math.max(0, t * 3 - 2) * 255)];
+}
+function drawError() {
+  if (!errData) return;
+  const { a, b, w, h } = errData, gain = +$("#c-gain").value, cv = $("#cv-err");
+  cv.width = w; cv.height = h;
+  const out = cv.getContext("2d").createImageData(w, h);
+  for (let i = 0; i < w * h * 4; i += 4) {
+    const d = (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])) / (3 * 255);
+    const [r, g, bl] = heat(d * gain);
+    out.data[i] = r; out.data[i + 1] = g; out.data[i + 2] = bl; out.data[i + 3] = 255;
+  }
+  cv.getContext("2d").putImageData(out, 0, 0);
+}
+
+async function doRender() {
+  const model = $("#c-model").value, frame = $("#c-frame").value;
+  if (!model || !frame) return;
+  const seq = ++renderSeq;
+  $("#c-go").disabled = true;
+  msg($("#c-msg"), "Rendering...", false);
+  try {
+    const r = await api("scenarios/render", { model_id: +model, frame_id: +frame, include_images: true });
+    const [ref, pred] = await Promise.all([loadImage(r.images.target_png), loadImage(r.images.prediction_png)]);
+    if (seq !== renderSeq) return;
+    const a = draw($("#cv-ref"), ref), b = draw($("#cv-pred"), pred);
+    errData = { a: a.data, b: b.data, w: a.width, h: a.height };
+    drawError();
+    const m = r.metrics;
+    fill($("#c-metrics"), ...[["PSNR, dB", fmt(m.psnr)], ["SSIM", fmt(m.ssim, 3)], ["MSE", fmt(m.mse, 4)], ["Model", `${r.model.name} v${r.model.version}`], ["Resolution", r.size.join("x")]]
+      .map(([k, v]) => el("div", {}, el("b", {}, v), el("span", {}, k))));
+    msg($("#c-msg"), "");
+  } catch (e) {
+    if (seq === renderSeq) msg($("#c-msg"), e.message, true);
+  } finally {
+    if (seq === renderSeq) $("#c-go").disabled = false;
+  }
+}
+
+$("#c-go").onclick = doRender;
+$("#c-model").onchange = doRender;
+$("#c-frame").onchange = doRender;
+$("#c-split").onchange = async () => { await loadFrames(); doRender(); };
+$("#c-gain").oninput = () => { $("#c-gain-v").textContent = "x" + $("#c-gain").value; drawError(); };
+onShow.compare = async () => {
+  try { await Promise.all([loadModels(), loadFrames()]); doRender(); } catch (e) { msg($("#c-msg"), e.message, true); }
+};
+
+// ---------------------------------------------------------------- train
+function lossChart(points) {
+  if (points.length < 2) return "";
+  const W = 520, H = 160, P = 30, xs = points.map((p) => p.epoch), ys = points.map((p) => p.v);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys) || 1;
+  const px = (x) => P + (W - P - 8) * (x - x0) / Math.max(1, x1 - x0), py = (y) => H - P + (P + 8 - H) * (y - y0) / Math.max(1e-12, y1 - y0);
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("class", "chart");
+  const line = document.createElementNS(ns, "polyline");
+  line.setAttribute("points", points.map((p) => `${px(p.epoch)},${py(p.v)}`).join(" "));
+  line.setAttribute("fill", "none"); line.setAttribute("stroke", "#2f5fa8"); line.setAttribute("stroke-width", "2");
+  const t = document.createElementNS(ns, "text");
+  t.setAttribute("x", 6); t.setAttribute("y", 14); t.setAttribute("font-size", "11"); t.textContent = `train loss, epochs ${x0}-${x1} (min ${y0.toExponential(2)}, max ${y1.toExponential(2)})`;
+  svg.append(line, t);
+  return svg;
+}
+
+let training = false;
+$("#t-go").onclick = async () => {
+  if (training) return;
+  const groups = checked($("#t-groups"));
+  if (!groups.length) return msg($("#t-msg"), "Select at least one feature group", true);
+  training = true; $("#t-go").disabled = true;
+  fill($("#t-result")); fill($("#t-chart")); msg($("#t-msg"), "");
+  const points = [], epochs = +$("#t-epochs").value;
+  try {
+    const start = await api("scenarios/train", { name: $("#t-name").value.trim(), epochs, lr: +$("#t-lr").value, loss: $("#t-loss").value, groups });
+    for (;;) {
+      const s = await api(`scenarios/train/${start.experiment_id}?wait_sec=2`);
+      if (s.job) {
+        const j = s.job;
+        fill($("#t-progress"), el("div", {}, `Epoch ${j.epoch}/${j.epochs} `, el("progress", { max: j.epochs || 1, value: j.epoch })));
+        if (j.last && !points.some((p) => p.epoch === j.last.epoch)) points.push({ epoch: j.last.epoch, v: j.last.train_loss });
+        fill($("#t-chart"), lossChart(points));
+      }
+      if (s.status === "done") {
+        const r = s.result, m = r.metrics || {};
+        fill($("#t-result"), el("div", { class: "msg" }, `Model ${r.name} v${r.version} registered. Validation PSNR ${fmt(m.val && m.val.psnr)} dB, test PSNR ${fmt(m.test && m.test.psnr)} dB, SSIM ${fmt(m.test && m.test.ssim, 3)}. `,
+          Object.assign(el("button", { class: "link" }, "Open in Compare"), { onclick: () => { preselect = r.model_id; show("compare"); } })));
+        break;
+      }
+      if (s.status === "failed") { msg($("#t-msg"), (s.result && s.result.error) || "training failed", true); break; }
+    }
+  } catch (e) {
+    msg($("#t-msg"), e.message, true);
+  } finally {
+    training = false; $("#t-go").disabled = false;
+  }
+};
+
+// ---------------------------------------------------------------- ablation
+function ablationTable(st) {
+  const rows = st.variants || [];
+  const full = rows.find((v) => v.label === "full" && v.test);
+  return el("table", {}, el("thead", {}, el("tr", {}, ...["Variant", "Status", "Groups", "Test PSNR", "Test SSIM", "Delta PSNR"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...rows.map((v) => {
+      const t = v.test || {}, d = full && v.test && v.label !== "full" ? (t.psnr - full.test.psnr).toFixed(2) : "-";
+      return el("tr", {}, el("td", {}, v.label), el("td", {}, v.status + (v.error ? ": " + v.error : "")), el("td", {}, v.groups.join(", ")), el("td", {}, fmt(t.psnr)), el("td", {}, fmt(t.ssim, 3)), el("td", {}, d));
+    })));
+}
+
+function openReport(id) {
+  const f = $("#a-report"); f.hidden = false; f.src = `/api/scenarios/report/${id}`;
+}
+
+async function loadAblationHistory() {
+  try {
+    const first = await api("experiments?scenario=ablation&limit=1");
+    const items = (await api(`experiments?scenario=ablation&limit=20&offset=${Math.max(0, first.total - 20)}`)).items.sort((a, b) => b.id - a.id);
+    fill($("#a-history"), items.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["Id", "Status", "Variants", "Report"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, ...items.map((e) => el("tr", {}, el("td", {}, String(e.id)), el("td", {}, e.status), el("td", {}, `${e.result.finished || 0}/${e.result.total || "?"}`),
+        el("td", {}, Object.assign(el("button", { class: "link" }, "open"), { onclick: () => openReport(e.id) })))))) : el("div", { class: "muted" }, "No runs yet."));
+  } catch (e) { msg($("#a-history"), e.message, true); }
+}
+onShow.ablation = loadAblationHistory;
+
+let ablating = false;
+$("#a-go").onclick = async () => {
+  if (ablating) return;
+  const groups = checked($("#a-groups"));
+  if (!groups.length) return msg($("#a-msg"), "Select at least one feature group", true);
+  ablating = true; $("#a-go").disabled = true; msg($("#a-msg"), ""); $("#a-report").hidden = true;
+  try {
+    const start = await api("scenarios/ablation", { name_prefix: $("#a-prefix").value.trim(), epochs: +$("#a-epochs").value, groups });
+    for (;;) {
+      const st = await api(`scenarios/ablation/${start.experiment_id}`);
+      fill($("#a-table"), el("div", { class: "muted" }, `Variants finished: ${st.finished}/${st.total}`), ablationTable(st));
+      if (st.status !== "running") { openReport(start.experiment_id); break; }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  } catch (e) {
+    msg($("#a-msg"), e.message, true);
+  } finally {
+    ablating = false; $("#a-go").disabled = false; loadAblationHistory();
+  }
+};
+
+// ---------------------------------------------------------------- data
+async function loadData() {
+  try {
+    const d = await api("dataset"), s = d.stored_frames, c = d.collector;
+    fill($("#d-info"), el("div", { class: "metrics" }, ...[["Collector total", c.total], ["Collector cursor", c.cursor], ["Stored frames", s.total], ["train", s.train], ["val", s.val], ["test", s.test]]
+      .map(([k, v]) => el("div", {}, el("b", {}, String(v === undefined || v === null ? "-" : v)), el("span", {}, k)))));
+  } catch (e) { fill($("#d-info"), el("div", { class: "msg err" }, "Dataset state unavailable: " + e.message)); }
+  try {
+    const first = await api("experiments?limit=1");
+    const items = (await api(`experiments?limit=20&offset=${Math.max(0, first.total - 20)}`)).items.sort((a, b) => b.id - a.id);
+    fill($("#d-exps"), el("table", {}, el("thead", {}, el("tr", {}, ...["Id", "Scenario", "Status", "Created"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, ...items.map((e) => el("tr", {}, el("td", {}, String(e.id)), el("td", {}, e.scenario), el("td", {}, e.status), el("td", {}, e.created_at))))));
+  } catch (e) { fill($("#d-exps"), el("div", { class: "msg err" }, e.message)); }
+}
+onShow.data = loadData;
+
+$("#d-go").onclick = async () => {
+  $("#d-go").disabled = true; msg($("#d-msg"), "Loading...", false);
+  try {
+    const r = await api(`scenarios/load_data?size=${+$("#d-size").value}&reset=${$("#d-reset").checked}`, {});
+    msg($("#d-msg"), `Loaded ${r.loaded} (created ${r.created}, updated ${r.updated}), failed ${r.failed.length}.`, r.failed.length > 0);
+    loadData();
+  } catch (e) { msg($("#d-msg"), e.message, true); }
+  finally { $("#d-go").disabled = false; }
+};
+
+// ---------------------------------------------------------------- start
+groupBoxes($("#t-groups")); groupBoxes($("#a-groups"));
+refreshStatus(); setInterval(refreshStatus, 10000);
+const start = location.hash.slice(1);
+show(TABS.some(([id]) => id === start) ? start : "compare");
+</script>
+</body>
+</html>

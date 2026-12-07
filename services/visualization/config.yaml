@@ -1,3 +1,7 @@
 service_name: visualization
 port: 8050
 log_file: /app/logs/visualization.log
+web_master_url: http://web-master:8000
+http:
+  connect_timeout_sec: 3
+  read_timeout_sec: 60
