@@ -1,7 +1,9 @@
 import logging
 from pathlib import Path
-from fastapi import FastAPI
+
+from .api import create_app
 from .config import load_config
+from .storage_client import StorageClient
 
 cfg = load_config()
 
@@ -15,12 +17,4 @@ logging.basicConfig(
 
 log = logging.getLogger(cfg["service_name"])
 
-log.info("Hello, World!")
-
-app = FastAPI(title=cfg["service_name"])
-
-
-
-@app.get("/health")
-def health():
-    return {"service": cfg["service_name"], "status": "ok"}
+app = create_app(cfg, log, StorageClient(cfg["storage_url"]))

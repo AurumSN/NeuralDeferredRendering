@@ -6,3 +6,13 @@ cache_dir: /app/cache
 features:
   groups: [normal, view, light, material, uv, position, depth]
   fourier_bands: 4
+model_defaults:
+  arch: mlp
+  params: {hidden: 64, layers: 4}
+training:
+  epochs: 30
+  batch_size: 4
+  lr: 0.001
+  loss: mse # mse | l1
+  device: cpu # cpu | cuda | auto
+  seed: 0
