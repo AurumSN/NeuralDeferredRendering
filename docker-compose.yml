@@ -19,6 +19,7 @@ services:
     volumes:
       - ./services/storage/config.yaml:/app/config.yaml:ro
       - ./logs:/app/logs
+      - file_store:/app/files
     depends_on:
       postgres:
         condition: service_healthy
@@ -77,3 +78,4 @@ services:
 
 volumes:
   pg_data:
+  file_store:

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from . import db as database
 from .config import load_config
+from .files import make_router as make_files_router
 from .db import Experiment, Frame, ModelRecord, get_db
 from .schemas import ExperimentCreate, ExperimentOut, ExperimentUpdate, FrameCreate, FrameOut, FrameUpdate, ModelCreate, ModelOut, ModelUpdate
 
@@ -54,6 +55,9 @@ async def log_requests(request: Request, call_next):
 
 @app.get("/health")
 def health():
+    if not database.ping():
+        return JSONResponse({"service": cfg["service_name"], "status": "db unavailable"}, status_code=503)
+
     return {"service": cfg["service_name"], "status": "ok"}
 
 def crud_router(prefix, Model, Create, Update, Out, filters):
@@ -131,3 +135,5 @@ def latest_model(name: str, db: Session = Depends(get_db)):
 app.include_router(crud_router("/frames", Frame, FrameCreate, FrameUpdate, FrameOut, ["scene", "split"]))
 app.include_router(crud_router("/models", ModelRecord, ModelCreate, ModelUpdate, ModelOut, ["name", "kind"]))
 app.include_router(crud_router("/experiments", Experiment, ExperimentCreate, ExperimentUpdate, ExperimentOut, ["scenario", "status"]))
+
+app.include_router(make_files_router(cfg, log))

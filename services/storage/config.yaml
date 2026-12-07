@@ -6,3 +6,5 @@ db:
   port: 5432
   connect_retries: 30
   retry_delay_sec: 1
+files_dir: /app/files
+max_file_mb: 200
