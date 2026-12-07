@@ -82,6 +82,12 @@
 <section id="tab-train">
   <div class="row">
     <label>Model name <input id="t-name" type="text" value="mlp"></label>
+    <label>Architecture <select id="t-arch" onchange="archToggle('t')"><option>mlp</option><option>unet</option></select></label>
+    <span id="t-unet" hidden>
+      <label>Base <input id="t-base" type="number" min="4" max="64" value="24"></label>
+      <label>Depth <input id="t-depth" type="number" min="1" max="5" value="3"></label>
+      <label>Hybrid <input id="t-hybrid" type="checkbox" checked title="head gets per-pixel features + U-Net context"></label>
+    </span>
     <label>Epochs <input id="t-epochs" type="number" min="1" max="1000" value="10"></label>
     <label>Learning rate <input id="t-lr" type="number" step="0.0001" value="0.001"></label>
     <label>Loss <select id="t-loss"><option>mse</option><option>l1</option></select></label>
@@ -97,6 +103,12 @@
 <section id="tab-ablation">
   <div class="row">
     <label>Name prefix <input id="a-prefix" type="text" value="abl"></label>
+    <label>Architecture <select id="a-arch" onchange="archToggle('a')"><option>mlp</option><option>unet</option></select></label>
+    <span id="a-unet" hidden>
+      <label>Base <input id="a-base" type="number" min="4" max="64" value="24"></label>
+      <label>Depth <input id="a-depth" type="number" min="1" max="5" value="3"></label>
+      <label>Hybrid <input id="a-hybrid" type="checkbox" checked title="head gets per-pixel features + U-Net context"></label>
+    </span>
     <label>Epochs <input id="a-epochs" type="number" min="1" max="1000" value="10"></label>
     <button class="act" id="a-go">Run ablation</button>
   </div>
@@ -414,6 +426,18 @@ function lossChart(points) {
   return svg;
 }
 
+function archToggle(p) {
+  const arch = $(`#${p}-arch`).value;
+  $(`#${p}-unet`).hidden = arch !== "unet";
+  const name = $(p === "t" ? "#t-name" : "#a-prefix");
+  if (["mlp", "unet", "abl"].includes(name.value)) name.value = p === "t" ? arch : (arch === "mlp" ? "abl" : "abl-unet");
+}
+function archBody(p) {
+  const arch = $(`#${p}-arch`).value;
+  if (arch !== "unet") return { arch };
+  return { arch, params: { base: +$(`#${p}-base`).value, depth: +$(`#${p}-depth`).value, hybrid: $(`#${p}-hybrid`).checked } };
+}
+
 let training = false;
 $("#t-go").onclick = async () => {
   if (training) return;
@@ -423,7 +447,7 @@ $("#t-go").onclick = async () => {
   fill($("#t-result")); fill($("#t-chart")); msg($("#t-msg"), "");
   const points = [], epochs = +$("#t-epochs").value;
   try {
-    const start = await api("scenarios/train", { name: $("#t-name").value.trim(), epochs, lr: +$("#t-lr").value, loss: $("#t-loss").value, groups });
+    const start = await api("scenarios/train", { name: $("#t-name").value.trim(), epochs, lr: +$("#t-lr").value, loss: $("#t-loss").value, groups, ...archBody("t") });
     for (;;) {
       const s = await api(`scenarios/train/${start.experiment_id}?wait_sec=2`);
       if (s.job) {
@@ -480,7 +504,7 @@ $("#a-go").onclick = async () => {
   if (!groups.length) return msg($("#a-msg"), "Select at least one feature group", true);
   ablating = true; $("#a-go").disabled = true; msg($("#a-msg"), ""); $("#a-report").hidden = true;
   try {
-    const start = await api("scenarios/ablation", { name_prefix: $("#a-prefix").value.trim(), epochs: +$("#a-epochs").value, groups });
+    const start = await api("scenarios/ablation", { name_prefix: $("#a-prefix").value.trim(), epochs: +$("#a-epochs").value, groups, ...archBody("a") });
     for (;;) {
       const st = await api(`scenarios/ablation/${start.experiment_id}`);
       fill($("#a-table"), el("div", { class: "muted" }, `Variants finished: ${st.finished}/${st.total}`), ablationTable(st));
